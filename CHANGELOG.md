@@ -1,3 +1,13 @@
+## 0.4.2-wallskm.2
+
+- New action `hydros.import_history`: one-time copy of the history Hydros still
+  keeps (10-minute detail for ~33 days, 2-hour to ~93 days, daily to ~365 days)
+  into Home Assistant's long-term statistics. Only hours before each sensor's
+  first Home Assistant statistic are written, so nothing recorded by Home
+  Assistant is overwritten. `dry_run` (default on) previews without writing.
+  Temperatures are converted to the statistics unit (e.g. °F). Sensors without
+  statistics yet are skipped and reported; run again after an hour.
+
 ## 0.4.2-wallskm.1 (fork)
 
 ### Fixed

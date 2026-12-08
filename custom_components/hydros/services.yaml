@@ -1,0 +1,13 @@
+import_history:
+  fields:
+    dry_run:
+      default: true
+      selector:
+        boolean:
+    days:
+      default: 365
+      selector:
+        number:
+          min: 1
+          max: 365
+          unit_of_measurement: days

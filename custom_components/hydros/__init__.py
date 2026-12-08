@@ -31,6 +31,7 @@ from .const import (
     LOG_DISCOVERY_LOOKBACK_DAYS,
     PLATFORMS,
 )
+from .history_import import async_register_services
 from .coordinator import (
     HydrosAWCEventCoordinator,
     HydrosDevice,
@@ -161,6 +162,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     domain_data[entry.entry_id] = {"devices": devices}
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    async_register_services(hass)
     return True
 
 

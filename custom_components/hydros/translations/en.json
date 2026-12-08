@@ -48,6 +48,21 @@
       "reauth_successful": "Re-authentication was successful.",
       "no_collectives": "This entry has no legacy devices recorded to migrate; nothing to re-authenticate."
     }
+  },
+  "services": {
+    "import_history": {
+      "name": "Import Hydros history",
+      "description": "Copies history Hydros still keeps (up to about a year) into Home Assistant's long-term statistics, only for the time before Home Assistant's own records begin. Run with dry run on first to preview.",
+      "fields": {
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only report what would be imported; write nothing."
+        },
+        "days": {
+          "name": "Days",
+          "description": "How far back to read (Hydros keeps up to 365 days)."
+        }
+      }
+    }
   }
 }
-
