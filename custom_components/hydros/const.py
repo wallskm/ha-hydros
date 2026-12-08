@@ -20,6 +20,12 @@ PLATFORMS: list[str] = ["sensor", "binary_sensor", "number", "select", "button",
 STATE_UPDATE_INTERVAL_SECONDS = 7
 DOSING_UPDATE_INTERVAL_SECONDS = 300
 AWC_EVENT_UPDATE_INTERVAL_SECONDS = 60
+# Sampled inputs (iV tester results, manual tests) have no live value in the
+# state document; their latest result is read from the log history instead.
+SAMPLED_UPDATE_INTERVAL_SECONDS = 300
+SAMPLED_SHORT_LOOKBACK_DAYS = 30   # 10-minute log detail is kept ~33 days
+SAMPLED_LONG_LOOKBACK_DAYS = 90    # 2-hour log detail is kept ~93 days
+LOG_DISCOVERY_LOOKBACK_DAYS = 90   # find infrequently-entered manual tests
 
 # -- Legacy (pre-2.0, pyhydros/MQTT) config schema ---------------------------
 # Kept only so __init__.py can recognize an old-style config entry and

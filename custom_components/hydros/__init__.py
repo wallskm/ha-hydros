@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -7,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from pyhydros2 import (
     DeviceStatePoller,
@@ -14,6 +16,7 @@ from pyhydros2 import (
     HydrosAuthError,
     HydrosClient,
     HydrosForbiddenError,
+    LogSeriesInfo,
     SessionResponse,
 )
 
@@ -25,14 +28,18 @@ from .const import (
     CONF_PROVIDER_KEY,
     CONF_USERNAME,
     DOMAIN,
+    LOG_DISCOVERY_LOOKBACK_DAYS,
     PLATFORMS,
 )
 from .coordinator import (
     HydrosAWCEventCoordinator,
     HydrosDevice,
     HydrosDosingCoordinator,
+    HydrosSampledCoordinator,
     HydrosStateCoordinator,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _session_store(hass: HomeAssistant, device_id: str) -> Store[dict[str, Any]]:
@@ -96,6 +103,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             device = await client.get_device()
             override_metadata = await client.get_override_metadata()
             log_series_discovery = await client.discover_log_series()
+            # The default discovery window can miss inputs that are only
+            # logged occasionally (manual tests), so also look further back.
+            now_ms = int(dt_util.utcnow().timestamp() * 1000)
+            try:
+                long_series = (
+                    await client.discover_log_series(
+                        start=now_ms - LOG_DISCOVERY_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
+                        end=now_ms,
+                        resolution="2h",
+                    )
+                ).series
+            except (HydrosAuthError, HydrosForbiddenError):
+                raise
+            except HydrosAPIError as err:
+                # Supplemental only; fall back to the default discovery window.
+                _LOGGER.warning("Extended log discovery failed for %s: %s", name, err)
+                long_series = []
         except (HydrosAuthError, HydrosForbiddenError) as err:
             raise ConfigEntryAuthFailed(f"Hydros rejected the API keys for {name}: {err}") from err
         except HydrosAPIError as err:
@@ -110,6 +134,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # Dosing totals are non-essential; a logs outage shouldn't block the device's controls.
         await dosing_coordinator.async_refresh()
 
+        log_series = _merge_log_series(log_series_discovery.series, long_series)
+        sampled_names = _sampled_input_names(log_series, state_coordinator.data)
+        sampled_coordinator = HydrosSampledCoordinator(hass, client, sampled_names, name)
+        # Sampled results are supplemental; log failures must not block controls.
+        await sampled_coordinator.async_refresh()
+
         awc_event_coordinator = HydrosAWCEventCoordinator(hass, client, name)
         # AWC history is supplemental; log failures must not block controls.
         await awc_event_coordinator.async_refresh()
@@ -122,8 +152,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             state_coordinator=state_coordinator,
             dosing_coordinator=dosing_coordinator,
             awc_event_coordinator=awc_event_coordinator,
+            sampled_coordinator=sampled_coordinator,
             override_metadata=override_metadata,
-            log_series=log_series_discovery.series,
+            log_series=log_series,
         )
 
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -131,6 +162,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+def _merge_log_series(*groups: list[LogSeriesInfo]) -> list[LogSeriesInfo]:
+    """Union of discovered series, first occurrence of each name wins."""
+    merged: dict[str, LogSeriesInfo] = {}
+    for group in groups:
+        for series in group:
+            merged.setdefault(series.name, series)
+    return list(merged.values())
+
+
+def _sampled_input_names(log_series: list[LogSeriesInfo], state: Any) -> list[str]:
+    """Analog inputs whose value must come from the log, not live state:
+    absent from the state document, or present without a live reading."""
+    inputs = getattr(state, "inputs", {}) or {}
+    names: list[str] = []
+    for series in log_series:
+        if series.sensor_type != "analog":
+            continue
+        payload = inputs.get(series.name)
+        if not isinstance(payload, dict) or (
+            payload.get("senseValue") is None and payload.get("probeValue") is None
+        ):
+            names.append(series.name)
+    return names
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

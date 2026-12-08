@@ -50,10 +50,17 @@ from .entity import HydrosEntity
 # long-term statistics recorded by earlier versions stay compatible.
 _ANALOG_NAME_HINTS: tuple[tuple[str, str | None, SensorDeviceClass | None], ...] = (
     ("temp", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE),
+    # Manual test inputs; checked before "ph" so "Phosphate" isn't taken as pH.
+    ("phos", "ppm", None),
+    ("nitr", "ppm", None),
+    ("calc", "ppm", None),
+    ("magn", "ppm", None),
+    ("alk", "dKH", None),
     ("ph", "pH", None),
     ("orp", UnitOfElectricPotential.MILLIVOLT, None),
     ("conduct", "µS/cm", None),
     ("salin", "ppt", None),
+    ("sal", "ppt", None),  # e.g. "Samp SAL"
     ("tds", "ppm", None),
     ("flow", UnitOfVolumeFlowRate.LITERS_PER_HOUR, SensorDeviceClass.VOLUME_FLOW_RATE),
 )
@@ -209,8 +216,13 @@ async def async_setup_entry(
         if len(power_output_names) >= 2:
             entities.append(HydrosTotalPowerSensor(device, power_output_names))
 
+        sampled_names = (
+            set(device.sampled_coordinator.names) if device.sampled_coordinator else set()
+        )
         for series in device.log_series:
-            if series.sensor_type == "analog" and series.name in state.inputs:
+            if series.sensor_type == "analog" and (
+                series.name in state.inputs or series.name in sampled_names
+            ):
                 entities.append(HydrosAnalogInputSensor(device, series.name, series.type))
             elif series.sensor_type == "enum" and series.name in state.inputs:
                 entities.append(HydrosEnumInputSensor(device, series.name))
@@ -447,8 +459,14 @@ class HydrosAnalogInputSensor(HydrosEntity, SensorEntity):
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = device_class
 
-    @property
-    def native_value(self) -> Any:
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        sampled = self._device.sampled_coordinator
+        if sampled is not None and self._input_name in sampled.names:
+            # Also refresh when a new logged (sampled/manual) result arrives.
+            self.async_on_remove(sampled.async_add_listener(self.async_write_ha_state))
+
+    def _live_value(self) -> Any:
         state: DeviceState = self.coordinator.data
         payload = state.inputs.get(self._input_name, {})
         if not isinstance(payload, dict):
@@ -456,6 +474,33 @@ class HydrosAnalogInputSensor(HydrosEntity, SensorEntity):
         # Probe inputs (pH etc.) report ``probeValue``; other analog inputs ``senseValue``.
         value = payload.get("senseValue")
         return value if value is not None else payload.get("probeValue")
+
+    def _sample(self):
+        sampled = self._device.sampled_coordinator
+        if sampled is None or not sampled.data:
+            return None
+        return sampled.data.get(self._input_name)
+
+    @property
+    def native_value(self) -> Any:
+        value = self._live_value()
+        if value is not None:
+            return value
+        # iV tester and manual-test inputs have no live value; use the latest logged result.
+        sample = self._sample()
+        return sample.value if sample is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self._live_value() is not None:
+            return None
+        sample = self._sample()
+        if sample is None:
+            return None
+        return {
+            "sample_time": dt_util.utc_from_timestamp(sample.timestamp_ms / 1000).isoformat(),
+            "source": "hydros_log",
+        }
 
 
 class HydrosEnumInputSensor(HydrosEntity, SensorEntity):

@@ -40,6 +40,9 @@ from .const import (
     AWC_EVENT_UPDATE_INTERVAL_SECONDS,
     DOMAIN,
     DOSING_UPDATE_INTERVAL_SECONDS,
+    SAMPLED_LONG_LOOKBACK_DAYS,
+    SAMPLED_SHORT_LOOKBACK_DAYS,
+    SAMPLED_UPDATE_INTERVAL_SECONDS,
     STATE_UPDATE_INTERVAL_SECONDS,
 )
 
@@ -211,6 +214,97 @@ class HydrosDosingCoordinator(DataUpdateCoordinator[dict[str, float]]):
             )
         except HydrosAPIError as err:
             raise UpdateFailed(str(err)) from err
+
+
+@dataclass(frozen=True)
+class HydrosSample:
+    """Latest logged result of a sampled input."""
+
+    value: float
+    timestamp_ms: int
+
+
+class HydrosSampledCoordinator(DataUpdateCoordinator[dict[str, HydrosSample]]):
+    """Polls the latest logged value of inputs that have no live value.
+
+    iV tester results (Alkalinity, sampled pH/salinity) and manually entered
+    test results (Calcium, Magnesium, Nitrate, Phosphate, ...) are recorded
+    in the device log but do not carry a ``senseValue``/``probeValue`` in the
+    state document, so they are read from ``/api/v1/device/logs``. A short
+    10-minute-resolution query covers frequent tests; inputs with no result
+    in that window fall back to a longer 2-hour-resolution query so weekly or
+    monthly manual tests are still found.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        client: HydrosClient,
+        names: list[str],
+        device_name: str,
+    ) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"Hydros {device_name} sampled inputs",
+            update_interval=timedelta(seconds=SAMPLED_UPDATE_INTERVAL_SECONDS),
+        )
+        self._client = client
+        self.names = names
+
+    async def _async_update_data(self) -> dict[str, HydrosSample]:
+        if not self.names:
+            return {}
+        end_ms = int(dt_util.utcnow().timestamp() * 1000)
+        day_ms = 24 * 60 * 60 * 1000
+        try:
+            result = await self._client.query_logs(
+                end_ms - SAMPLED_SHORT_LOOKBACK_DAYS * day_ms,
+                end_ms,
+                resolution="10m",
+                names=self.names,
+            )
+            samples = _latest_samples(result.series, self.names)
+            missing = [name for name in self.names if name not in samples]
+            if missing:
+                result = await self._client.query_logs(
+                    end_ms - SAMPLED_LONG_LOOKBACK_DAYS * day_ms,
+                    end_ms,
+                    resolution="2h",
+                    names=missing,
+                )
+                samples.update(_latest_samples(result.series, missing))
+        except HydrosAPIError as err:
+            raise UpdateFailed(f"Could not read Hydros sampled inputs: {err}") from err
+        # Keep the last known result for an input the log window no longer covers.
+        previous = self.data or {}
+        return {**{k: v for k, v in previous.items() if k in self.names}, **samples}
+
+
+def _latest_samples(series: dict[str, Any], names: list[str]) -> dict[str, HydrosSample]:
+    """Return each named series' most recent point that carries a number."""
+    samples: dict[str, HydrosSample] = {}
+    for name in names:
+        log = series.get(name)
+        if log is None:
+            continue
+        latest: HydrosSample | None = None
+        for point in log.points:
+            if len(point) < 2:
+                continue
+            timestamp_ms = _parse_log_timestamp(point[0])
+            value = point[1]
+            if timestamp_ms is None or isinstance(value, bool):
+                continue
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                continue
+            if latest is None or timestamp_ms >= latest.timestamp_ms:
+                latest = HydrosSample(value, timestamp_ms)
+        if latest is not None:
+            samples[name] = latest
+    return samples
 
 
 @dataclass(frozen=True)
@@ -416,6 +510,7 @@ class HydrosDevice:
     state_coordinator: HydrosStateCoordinator
     dosing_coordinator: HydrosDosingCoordinator
     awc_event_coordinator: HydrosAWCEventCoordinator
+    sampled_coordinator: HydrosSampledCoordinator | None = None
     device_type: str = ""
     override_metadata: list[OverrideMetadataEntry] = field(default_factory=list)
     log_series: list[LogSeriesInfo] = field(default_factory=list)

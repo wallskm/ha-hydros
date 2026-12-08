@@ -1,3 +1,18 @@
+## 0.4.2-wallskm.1 (fork)
+
+### Fixed
+- Sampled inputs (iV tester results such as Alkalinity, Samp pH, Samp SAL) stayed `unknown`:
+  they have no live `senseValue`/`probeValue` in the state document. Their latest result is
+  now read from the device log (`/api/v1/device/logs`), polled every 5 minutes, with the
+  test time in a `sample_time` attribute.
+
+### Added
+- Manually entered test inputs (e.g. Calcium, Magnesium, Nitrate, Phosphate) are now
+  created as sensors from the device log. Log series discovery also looks back 90 days
+  so occasionally-entered tests are found.
+- Unit guesses for alkalinity (dKH), calcium/magnesium/nitrate/phosphate (ppm) and
+  "SAL" salinity inputs (ppt).
+
 # Changelog
 
 All notable changes to this project are documented in this file.
