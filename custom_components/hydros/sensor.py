@@ -41,6 +41,7 @@ from homeassistant.util import dt as dt_util
 from pyhydros2 import DeviceState, units
 
 from .const import DOMAIN
+from .coordinator import _parse_log_timestamp
 from .coordinator import HydrosDevice, HydrosDosingCoordinator
 from .entity import HydrosEntity
 
@@ -466,14 +467,19 @@ class HydrosAnalogInputSensor(HydrosEntity, SensorEntity):
             # Also refresh when a new logged (sampled/manual) result arrives.
             self.async_on_remove(sampled.async_add_listener(self.async_write_ha_state))
 
-    def _live_value(self) -> Any:
+    def _payload(self) -> dict[str, Any]:
         state: DeviceState = self.coordinator.data
         payload = state.inputs.get(self._input_name, {})
-        if not isinstance(payload, dict):
-            return None
-        # Probe inputs (pH etc.) report ``probeValue``; other analog inputs ``senseValue``.
-        value = payload.get("senseValue")
-        return value if value is not None else payload.get("probeValue")
+        return payload if isinstance(payload, dict) else {}
+
+    def _live_value(self) -> Any:
+        payload = self._payload()
+        # Probe inputs (pH etc.) report ``probeValue``; other analog inputs
+        # ``senseValue``; iV test results report ``value`` with a test ``time``.
+        for key in ("senseValue", "probeValue", "value"):
+            if payload.get(key) is not None:
+                return payload[key]
+        return None
 
     def _sample(self):
         sampled = self._device.sampled_coordinator
@@ -486,17 +492,35 @@ class HydrosAnalogInputSensor(HydrosEntity, SensorEntity):
         value = self._live_value()
         if value is not None:
             return value
-        # iV tester and manual-test inputs have no live value; use the latest logged result.
+        # Manual-test inputs are only in the log; use the latest logged result.
         sample = self._sample()
         return sample.value if sample is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
+        payload = self._payload()
         if self._live_value() is not None:
+            if payload.get("senseValue") is None and payload.get("probeValue") is None:
+                test_ms = _parse_log_timestamp(payload.get("time"))
+                if test_ms is not None:
+                    return {
+                        "sample_time": dt_util.utc_from_timestamp(test_ms / 1000).isoformat(),
+                        "source": "hydros_state",
+                    }
             return None
         sample = self._sample()
         if sample is None:
             return None
+        if sample.resolution == "1d":
+            # Daily log buckets carry the day, not the exact entry time.
+            return {
+                # Buckets start at local midnight (06:00 UTC here), so the UTC
+                # date of the bucket start is the entry's calendar day.
+                "sample_date": dt_util.utc_from_timestamp(
+                    sample.timestamp_ms / 1000
+                ).date().isoformat(),
+                "source": "hydros_log",
+            }
         return {
             "sample_time": dt_util.utc_from_timestamp(sample.timestamp_ms / 1000).isoformat(),
             "source": "hydros_log",

@@ -113,7 +113,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     await client.discover_log_series(
                         start=now_ms - LOG_DISCOVERY_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
                         end=now_ms,
-                        resolution="2h",
+                        resolution="1d",
                     )
                 ).series
             except (HydrosAuthError, HydrosForbiddenError):
@@ -185,8 +185,8 @@ def _sampled_input_names(log_series: list[LogSeriesInfo], state: Any) -> list[st
         if series.sensor_type != "analog":
             continue
         payload = inputs.get(series.name)
-        if not isinstance(payload, dict) or (
-            payload.get("senseValue") is None and payload.get("probeValue") is None
+        if not isinstance(payload, dict) or all(
+            payload.get(key) is None for key in ("senseValue", "probeValue", "value")
         ):
             names.append(series.name)
     return names

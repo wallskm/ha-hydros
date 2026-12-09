@@ -1,3 +1,12 @@
+## 0.4.2-wallskm.5
+
+- iV test results (Alkalinity, Samp pH, Samp SAL) are read straight from the
+  state document's `value`/`time` fields: exact app values and real test time
+  (`source: hydros_state`). The log is no longer needed for them.
+- Manual-test inputs (Calcium, Magnesium, Nitrate, Phosphate, ...) only appear
+  in the daily (`1d`) log: discovery now looks back 365 days at `1d`, and their
+  values are read from the daily log (`sample_date` attribute).
+
 ## 0.4.2-wallskm.4
 
 - `sample_time` now reports when a test value first appeared in the log, not

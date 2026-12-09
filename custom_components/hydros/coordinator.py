@@ -40,8 +40,7 @@ from .const import (
     AWC_EVENT_UPDATE_INTERVAL_SECONDS,
     DOMAIN,
     DOSING_UPDATE_INTERVAL_SECONDS,
-    SAMPLED_LONG_LOOKBACK_DAYS,
-    SAMPLED_LONG_CHUNK_DAYS,
+    SAMPLED_DAILY_LOOKBACK_DAYS,
     SAMPLED_SHORT_LOOKBACK_DAYS,
     SAMPLED_UPDATE_INTERVAL_SECONDS,
     STATE_UPDATE_INTERVAL_SECONDS,
@@ -223,6 +222,7 @@ class HydrosSample:
 
     value: float
     timestamp_ms: int
+    resolution: str = "10m"
 
 
 class HydrosSampledCoordinator(DataUpdateCoordinator[dict[str, HydrosSample]]):
@@ -261,12 +261,10 @@ class HydrosSampledCoordinator(DataUpdateCoordinator[dict[str, HydrosSample]]):
         samples: dict[str, HydrosSample] = {}
         errors: list[str] = []
         # Newest window first; each later window only asks for what is still missing.
-        windows = [("10m", 0, SAMPLED_SHORT_LOOKBACK_DAYS)]
-        days = 0
-        while days < SAMPLED_LONG_LOOKBACK_DAYS:
-            step = min(SAMPLED_LONG_CHUNK_DAYS, SAMPLED_LONG_LOOKBACK_DAYS - days)
-            windows.append(("2h", days, days + step))
-            days += step
+        windows = [
+            ("10m", 0, SAMPLED_SHORT_LOOKBACK_DAYS),
+            ("1d", 0, SAMPLED_DAILY_LOOKBACK_DAYS),
+        ]
         for resolution, newer_days, older_days in windows:
             missing = [name for name in self.names if name not in samples]
             if not missing:
@@ -281,7 +279,7 @@ class HydrosSampledCoordinator(DataUpdateCoordinator[dict[str, HydrosSample]]):
             except HydrosAPIError as err:
                 errors.append(f"{resolution} {newer_days}-{older_days}d: {describe_api_error(err)}")
                 continue
-            samples.update(_latest_samples(result.series, missing))
+            samples.update(_latest_samples(result.series, missing, resolution))
         if errors and not samples and not self.data:
             raise UpdateFailed(
                 f"Could not read Hydros sampled inputs {self.names}: " + "; ".join(errors)
@@ -305,7 +303,9 @@ def describe_api_error(err: HydrosAPIError) -> str:
     return " | ".join(parts)
 
 
-def _latest_samples(series: dict[str, Any], names: list[str]) -> dict[str, HydrosSample]:
+def _latest_samples(
+    series: dict[str, Any], names: list[str], resolution: str = "10m"
+) -> dict[str, HydrosSample]:
     """Return each named series' most recent point that carries a number."""
     samples: dict[str, HydrosSample] = {}
     for name in names:
@@ -335,7 +335,7 @@ def _latest_samples(series: dict[str, Any], names: list[str]) -> dict[str, Hydro
                 if earlier != value:
                     break
                 first_ms = timestamp_ms
-            latest = HydrosSample(value, first_ms)
+            latest = HydrosSample(value, first_ms, resolution)
         if latest is not None:
             samples[name] = latest
     return samples
