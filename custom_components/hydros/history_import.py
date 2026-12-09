@@ -155,18 +155,18 @@ async def _fetch_hourly_buckets(
 ) -> dict[str, dict[int, list[float]]]:
     """Return ``{name: {hour_start_ms: [values]}}`` using the finest resolution per period.
 
-    Each resolution only fills the time before the window covered by the finer
-    one, so 10-minute detail is never mixed with coarser averages.
+    Every resolution is read across its whole retention window. Per input, a
+    coarser resolution only fills time before the earliest point the finer
+    ones produced -- so continuously logged inputs get 10-minute detail where
+    it exists, and manual-test inputs that only appear in the daily log are
+    still covered right up to today.
     """
-    buckets: dict[str, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
-    covered_from_ms = now_ms  # everything from here to now is already filled
+    per_resolution: list[dict[str, list[tuple[int, float]]]] = []
     first_request = True
-
     for resolution, retention_days, chunk_days in _RESOLUTIONS:
         window_start = max(oldest_ms, now_ms - retention_days * _DAY_MS)
-        if window_start >= covered_from_ms:
-            continue
-        chunk_end = covered_from_ms
+        found: dict[str, list[tuple[int, float]]] = defaultdict(list)
+        chunk_end = now_ms
         while chunk_end > window_start:
             chunk_start = max(window_start, chunk_end - chunk_days * _DAY_MS)
             if not first_request:
@@ -178,7 +178,8 @@ async def _fetch_hourly_buckets(
                 )
             except HydrosAPIError as err:
                 raise HomeAssistantError(
-                    f"Reading {device.name} history ({resolution}) failed: {describe_api_error(err)}"
+                    f"Reading {device.name} history ({resolution}) failed: "
+                    f"{describe_api_error(err)}"
                 ) from err
             for name, series in result.series.items():
                 if name not in names:
@@ -191,12 +192,22 @@ async def _fetch_hourly_buckets(
                     if ts is None or isinstance(value, bool) or not (chunk_start <= ts < chunk_end):
                         continue
                     try:
-                        value = float(value)
+                        found[name].append((ts, float(value)))
                     except (TypeError, ValueError):
                         continue
-                    buckets[name][ts - ts % _HOUR_MS].append(value)
             chunk_end = chunk_start
-        covered_from_ms = window_start
+        per_resolution.append(found)
+
+    buckets: dict[str, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for name in names:
+        covered_from = now_ms
+        for found in per_resolution:
+            kept = [(ts, v) for ts, v in found.get(name, []) if ts < covered_from]
+            for ts, value in kept:
+                buckets[name][ts - ts % _HOUR_MS].append(value)
+            if kept:
+                earliest = min(ts for ts, _ in kept)
+                covered_from = earliest - earliest % _HOUR_MS
     return buckets
 
 
@@ -239,7 +250,7 @@ async def _import_entity(
             first.timestamp() * 1000
         )
 
-    convert = _converter(hass, entity_id, meta.get("statistics_unit_of_measurement"))
+    convert = _converter(hass, entity_id, meta.get("unit_of_measurement"))
 
     statistics = []
     for hour_ms in sorted(hours):
@@ -258,7 +269,7 @@ async def _import_entity(
     result: dict[str, Any] = {
         "status": "preview" if dry_run else "imported",
         "hydros_input": name,
-        "unit": meta.get("statistics_unit_of_measurement"),
+        "unit": meta.get("unit_of_measurement"),
         "hours_to_import": len(statistics),
         "existing_statistics_start": (
             datetime.fromtimestamp(cutoff_ms / 1000, tz=timezone.utc).isoformat()

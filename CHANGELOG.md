@@ -1,3 +1,12 @@
+## 0.4.2-wallskm.8
+
+- import_history: read the statistics unit from `unit_of_measurement` (the
+  wrong key left temperatures unconverted, which would have imported °C values
+  into °F statistics).
+- import_history: each resolution is read over its full window and merged per
+  input, so manual-test inputs that only exist in the daily log are imported
+  right up to today instead of only before the 2-hour window.
+
 ## 0.4.2-wallskm.7
 
 - `hydros.import_history` also posts its summary as a persistent notification
