@@ -1,3 +1,8 @@
+## 0.4.2-wallskm.7
+
+- `hydros.import_history` also posts its summary as a persistent notification
+  (and to the log), since a full run can outlast a caller's response timeout.
+
 ## 0.4.2-wallskm.6
 
 - Fix `sample_time` for iV results: the state document's `time` is in epoch

@@ -26,6 +26,7 @@ from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components import persistent_notification
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import (
     async_import_statistics,
@@ -59,7 +60,7 @@ _RESOLUTIONS: tuple[tuple[str, int, int], ...] = (
     ("1d", 365, 90),
 )
 # Spread requests out; the history endpoint allows about 20 calls a minute.
-_REQUEST_SPACING_SECONDS = 4
+_REQUEST_SPACING_SECONDS = 3.5
 
 SERVICE_SCHEMA = vol.Schema(
     {
@@ -127,7 +128,26 @@ async def async_import_history(
             )
             report["entities"][entity_id] = result
 
+    _notify(hass, report)
     return report
+
+
+def _notify(hass: HomeAssistant, report: dict[str, Any]) -> None:
+    """Post the summary as a persistent notification and log it, so it can be
+    read even when the caller does not wait for the response."""
+    title = "Hydros history import" + (" (dry run)" if report["dry_run"] else "")
+    lines = ["| Sensor | Status | Hours | From | To | Oldest | Newest |", "|---|---|---|---|---|---|---|"]
+    for entity_id, r in report["entities"].items():
+        lines.append(
+            f"| {entity_id} | {r.get('status')} | {r.get('hours_to_import', r.get('log_hours', ''))} "
+            f"| {(r.get('import_from') or '')[:16]} | {(r.get('import_to') or '')[:16]} "
+            f"| {r.get('oldest_mean', '')} | {r.get('newest_mean', '')} {r.get('unit') or ''} |"
+        )
+    message = "\n".join(lines)
+    persistent_notification.async_create(
+        hass, message, title=title, notification_id="hydros_import_history"
+    )
+    _LOGGER.warning("%s: %s", title, report)
 
 
 async def _fetch_hourly_buckets(
