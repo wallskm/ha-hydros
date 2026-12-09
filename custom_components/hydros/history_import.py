@@ -42,7 +42,7 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from pyhydros2 import HydrosAPIError
 
 from .const import DOMAIN
-from .coordinator import HydrosDevice, _parse_log_timestamp
+from .coordinator import HydrosDevice, _parse_log_timestamp, describe_api_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -158,7 +158,7 @@ async def _fetch_hourly_buckets(
                 )
             except HydrosAPIError as err:
                 raise HomeAssistantError(
-                    f"Reading {device.name} history ({resolution}) failed: {err}"
+                    f"Reading {device.name} history ({resolution}) failed: {describe_api_error(err)}"
                 ) from err
             for name, series in result.series.items():
                 if name not in names:

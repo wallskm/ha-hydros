@@ -1,3 +1,10 @@
+## 0.4.2-wallskm.3
+
+- Sampled inputs: query 10-minute log detail one week at a time and 2-hour
+  detail a month at a time (the API rejected a 30-day 10-minute query). A failed
+  window no longer stops the others.
+- API errors in logs now include the HTTP status and response body.
+
 ## 0.4.2-wallskm.2
 
 - New action `hydros.import_history`: one-time copy of the history Hydros still

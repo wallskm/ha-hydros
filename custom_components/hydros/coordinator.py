@@ -41,6 +41,7 @@ from .const import (
     DOMAIN,
     DOSING_UPDATE_INTERVAL_SECONDS,
     SAMPLED_LONG_LOOKBACK_DAYS,
+    SAMPLED_LONG_CHUNK_DAYS,
     SAMPLED_SHORT_LOOKBACK_DAYS,
     SAMPLED_UPDATE_INTERVAL_SECONDS,
     STATE_UPDATE_INTERVAL_SECONDS,
@@ -257,28 +258,51 @@ class HydrosSampledCoordinator(DataUpdateCoordinator[dict[str, HydrosSample]]):
             return {}
         end_ms = int(dt_util.utcnow().timestamp() * 1000)
         day_ms = 24 * 60 * 60 * 1000
-        try:
-            result = await self._client.query_logs(
-                end_ms - SAMPLED_SHORT_LOOKBACK_DAYS * day_ms,
-                end_ms,
-                resolution="10m",
-                names=self.names,
-            )
-            samples = _latest_samples(result.series, self.names)
+        samples: dict[str, HydrosSample] = {}
+        errors: list[str] = []
+        # Newest window first; each later window only asks for what is still missing.
+        windows = [("10m", 0, SAMPLED_SHORT_LOOKBACK_DAYS)]
+        days = 0
+        while days < SAMPLED_LONG_LOOKBACK_DAYS:
+            step = min(SAMPLED_LONG_CHUNK_DAYS, SAMPLED_LONG_LOOKBACK_DAYS - days)
+            windows.append(("2h", days, days + step))
+            days += step
+        for resolution, newer_days, older_days in windows:
             missing = [name for name in self.names if name not in samples]
-            if missing:
+            if not missing:
+                break
+            try:
                 result = await self._client.query_logs(
-                    end_ms - SAMPLED_LONG_LOOKBACK_DAYS * day_ms,
-                    end_ms,
-                    resolution="2h",
+                    end_ms - older_days * day_ms,
+                    end_ms - newer_days * day_ms,
+                    resolution=resolution,
                     names=missing,
                 )
-                samples.update(_latest_samples(result.series, missing))
-        except HydrosAPIError as err:
-            raise UpdateFailed(f"Could not read Hydros sampled inputs: {err}") from err
+            except HydrosAPIError as err:
+                errors.append(f"{resolution} {newer_days}-{older_days}d: {describe_api_error(err)}")
+                continue
+            samples.update(_latest_samples(result.series, missing))
+        if errors and not samples and not self.data:
+            raise UpdateFailed(
+                f"Could not read Hydros sampled inputs {self.names}: " + "; ".join(errors)
+            )
+        if errors:
+            _LOGGER.warning("Some Hydros sampled-input queries failed: %s", "; ".join(errors))
         # Keep the last known result for an input the log window no longer covers.
         previous = self.data or {}
         return {**{k: v for k, v in previous.items() if k in self.names}, **samples}
+
+
+def describe_api_error(err: HydrosAPIError) -> str:
+    """The library's message plus the HTTP status and response body, for logs."""
+    parts = [str(err)]
+    status = getattr(err, "status_code", None)
+    if status is not None:
+        parts.append(f"HTTP {status}")
+    payload = getattr(err, "payload", None)
+    if payload is not None:
+        parts.append(str(payload)[:300])
+    return " | ".join(parts)
 
 
 def _latest_samples(series: dict[str, Any], names: list[str]) -> dict[str, HydrosSample]:

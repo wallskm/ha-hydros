@@ -33,6 +33,7 @@ from .const import (
 )
 from .history_import import async_register_services
 from .coordinator import (
+    describe_api_error,
     HydrosAWCEventCoordinator,
     HydrosDevice,
     HydrosDosingCoordinator,
@@ -119,7 +120,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 raise
             except HydrosAPIError as err:
                 # Supplemental only; fall back to the default discovery window.
-                _LOGGER.warning("Extended log discovery failed for %s: %s", name, err)
+                _LOGGER.warning("Extended log discovery failed for %s: %s", name, describe_api_error(err))
                 long_series = []
         except (HydrosAuthError, HydrosForbiddenError) as err:
             raise ConfigEntryAuthFailed(f"Hydros rejected the API keys for {name}: {err}") from err
