@@ -1,3 +1,11 @@
+## 0.4.2-wallskm.4
+
+- `sample_time` now reports when a test value first appeared in the log, not
+  the newest 10-minute repeat of it.
+- Diagnostics download lists the log series Hydros reports at each resolution
+  (including `events`) and the state document's input keys, to find where
+  manual inputs live. No credentials included.
+
 ## 0.4.2-wallskm.3
 
 - Sampled inputs: query 10-minute log detail one week at a time and 2-hour

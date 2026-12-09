@@ -312,7 +312,7 @@ def _latest_samples(series: dict[str, Any], names: list[str]) -> dict[str, Hydro
         log = series.get(name)
         if log is None:
             continue
-        latest: HydrosSample | None = None
+        points: list[tuple[int, float]] = []
         for point in log.points:
             if len(point) < 2:
                 continue
@@ -321,11 +321,21 @@ def _latest_samples(series: dict[str, Any], names: list[str]) -> dict[str, Hydro
             if timestamp_ms is None or isinstance(value, bool):
                 continue
             try:
-                value = float(value)
+                points.append((timestamp_ms, float(value)))
             except (TypeError, ValueError):
                 continue
-            if latest is None or timestamp_ms >= latest.timestamp_ms:
-                latest = HydrosSample(value, timestamp_ms)
+        latest: HydrosSample | None = None
+        if points:
+            points.sort()
+            value = points[-1][1]
+            # The log repeats a test result every interval until the next test;
+            # report when this value first appeared, not the newest repeat.
+            first_ms = points[-1][0]
+            for timestamp_ms, earlier in reversed(points):
+                if earlier != value:
+                    break
+                first_ms = timestamp_ms
+            latest = HydrosSample(value, first_ms)
         if latest is not None:
             samples[name] = latest
     return samples
