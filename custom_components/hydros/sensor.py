@@ -502,6 +502,8 @@ class HydrosAnalogInputSensor(HydrosEntity, SensorEntity):
         if self._live_value() is not None:
             if payload.get("senseValue") is None and payload.get("probeValue") is None:
                 test_ms = _parse_log_timestamp(payload.get("time"))
+                if test_ms is not None and test_ms < 100_000_000_000:
+                    test_ms *= 1000  # the state document gives epoch seconds
                 if test_ms is not None:
                     return {
                         "sample_time": dt_util.utc_from_timestamp(test_ms / 1000).isoformat(),

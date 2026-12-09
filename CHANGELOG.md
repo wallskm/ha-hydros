@@ -1,3 +1,8 @@
+## 0.4.2-wallskm.6
+
+- Fix `sample_time` for iV results: the state document's `time` is in epoch
+  seconds, not milliseconds.
+
 ## 0.4.2-wallskm.5
 
 - iV test results (Alkalinity, Samp pH, Samp SAL) are read straight from the
